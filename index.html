@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>The Claymation Athenaeum</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; }
+        canvas { display: block; }
+        #instructions {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #fff3e0;
+            font-family: 'Georgia', serif;
+            background: rgba(42, 26, 26, 0.8);
+            padding: 15px;
+            border: 2px solid #5d4037;
+            border-radius: 8px;
+            pointer-events: none;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.5);
+        }
+        h1 { margin: 0 0 10px 0; font-size: 1.2em; text-transform: uppercase; letter-spacing: 1px; }
+    </style>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+    <div id="instructions">
+        <h1>The Claymation Athenaeum</h1>
+        <p><strong>W / S</strong> : Move Forward / Backward</p>
+        <p><strong>A / D</strong> : Rotate Cat</p>
+        <p><strong>Mouse</strong> : Orbit Camera</p>
+    </div>
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // --- 1. Scene Setup ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x2a1a1a);
+        scene.fog = new THREE.FogExp2(0x2a1a1a, 0.015);
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 15, 30);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        // --- 2. Lighting & Atmosphere ---
+        const ambientLight = new THREE.AmbientLight(0xd4a373, 1.2); // Warm ambient
+        scene.add(ambientLight);
+
+        const sunLight = new THREE.DirectionalLight(0xffddaa, 2.5);
+        sunLight.position.set(-20, 30, 20);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 2048;
+        sunLight.shadow.mapSize.height = 2048;
+        sunLight.shadow.camera.near = 0.5;
+        sunLight.shadow.camera.far = 100;
+        sunLight.shadow.camera.left = -40;
+        sunLight.shadow.camera.right = 40;
+        sunLight.shadow.camera.top = 40;
+        sunLight.shadow.camera.bottom = -40;
+        scene.add(sunLight);
+
+        // --- 3. Claymation Materials ---
+        function createClayMaterial(color, roughness = 0.85) {
+            return new THREE.MeshStandardMaterial({
+                color: color,
+                roughness: roughness,
+                metalness: 0.05,
+                flatShading: true // Hand-sculpted, un-smoothed texture
+            });
+        }
+
+        const matFloor = createClayMaterial(0x3e2723);
+        const matWall = createClayMaterial(0x6d4c41);
+        const matWood = createClayMaterial(0x795548);
+        const matStone = createClayMaterial(0x9e9e9e);
+        const bookColors = [0x8e0000, 0x1b5e20, 0x0d47a1, 0x4a148c, 0xe65100, 0x3e2723, 0xffb703];
+
+        const colliders = [];
+
+        // --- 4. Environment Generation ---
+
+        // Floor
+        const floorGeo = new THREE.BoxGeometry(70, 1, 70);
+        const floor = new THREE.Mesh(floorGeo, matFloor);
+        floor.position.y = -0.5;
+        floor.receiveShadow = true;
+        scene.add(floor);
+
+        function createWall(w, h, d, x, y, z) {
+            const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), matWall);
+            wall.position.set(x, y, z);
+            wall.receiveShadow = true;
+            wall.castShadow = true;
+            scene.add(wall);
+
+            const box = new THREE.Box3().setFromObject(wall);
+            colliders.push(box);
+            return wall;
+        }
+
+        // Bounding Walls
+        createWall(70, 25, 2, 0, 12.5, -36); // Back
+        createWall(70, 25, 2, 0, 12.5, 36);  // Front
+        createWall(2, 25, 70, -36, 12.5, 0); // Left
+        createWall(2, 25, 70, 36, 12.5, 0);  // Right
+
+        // Procedural Bookshelves
+        function createBookshelf(x, z, rotY, width) {
+            const shelfGroup = new THREE.Group();
+
+            const backing = new THREE.Mesh(new THREE.BoxGeometry(width, 16, 0.5), matWood);
+            backing.position.y = 8;
+            backing.castShadow = true;
+            backing.receiveShadow = true;
+            shelfGroup.add(backing);
+
+            const numShelves = 7;
+            for(let i=0; i<=numShelves; i++) {
+                const shelf = new THREE.Mesh(new THREE.BoxGeometry(width, 0.3, 2), matWood);
+                shelf.position.set(0, i * 2.2 + 1, 0.75);
+                shelf.castShadow = true;
+                shelf.receiveShadow = true;
+                shelfGroup.add(shelf);
+
+                if(i < numShelves) {
+                    let bookX = -width/2 + 0.5;
+                    while(bookX < width/2 - 0.5) {
+                        const bWidth = 0.2 + Math.random() * 0.3;
+                        const bHeight = 1.0 + Math.random() * 0.8;
+                        const bDepth = 1.2 + Math.random() * 0.4;
+                        if(bookX + bWidth > width/2 - 0.5) break;
+
+                        const bColor = bookColors[Math.floor(Math.random() * bookColors.length)];
+                        const bookMat = createClayMaterial(bColor);
+                        const book = new THREE.Mesh(new THREE.BoxGeometry(bWidth, bHeight, bDepth), bookMat);
+
+                        book.position.set(bookX + bWidth/2, i * 2.2 + 1 + 0.15 + bHeight/2, 0.75);
+                        book.rotation.z = (Math.random() - 0.5) * 0.1;
+                        book.rotation.y = (Math.random() - 0.5) * 0.1;
+                        book.castShadow = true;
+
+                        shelfGroup.add(book);
+                        bookX += bWidth + 0.05 + Math.random() * 0.1;
+                    }
+                }
+            }
+
+            shelfGroup.position.set(x, 0, z);
+            shelfGroup.rotation.y = rotY;
+            scene.add(shelfGroup);
+
+            const box = new THREE.Box3().setFromObject(shelfGroup);
+            colliders.push(box);
+        }
+
+        // Populate perimeter with bookshelves
+        for(let i=0; i<3; i++) {
+            createBookshelf(-20 + i*20, -34, 0, 18);
+            createBookshelf(-34, -15 + i*15, Math.PI/2, 12);
+            createBookshelf(34, -15 + i*15, -Math.PI/2, 12);
+        }
+
+        // Grand Double Curved Staircase & Balcony
+        const stairsGroup = new THREE.Group();
+        const numSteps = 25;
+        const stairRadius = 10;
+        for(let i=0; i<numSteps; i++) {
+            const angle = (i / numSteps) * Math.PI / 2;
+            const stepY = i * 0.5;
+
+            const stepL = new THREE.Mesh(new THREE.BoxGeometry(5, 0.5, 2.5), matStone);
+            stepL.position.set(-stairRadius - 5 + Math.cos(angle)*stairRadius, stepY, -25 + Math.sin(angle)*stairRadius);
+            stepL.rotation.y = -angle;
+            stepL.castShadow = true;
+            stepL.receiveShadow = true;
+            stairsGroup.add(stepL);
+
+            const stepR = new THREE.Mesh(new THREE.BoxGeometry(5, 0.5, 2.5), matStone);
+            stepR.position.set(stairRadius + 5 - Math.cos(angle)*stairRadius, stepY, -25 + Math.sin(angle)*stairRadius);
+            stepR.rotation.y = angle;
+            stepR.castShadow = true;
+            stepR.receiveShadow = true;
+            stairsGroup.add(stepR);
+        }
+        scene.add(stairsGroup);
+        colliders.push(new THREE.Box3().setFromObject(stairsGroup));
+
+        const balcony = new THREE.Mesh(new THREE.BoxGeometry(30, 1, 15), matStone);
+        balcony.position.set(0, 12.5, -30);
+        balcony.castShadow = true;
+        balcony.receiveShadow = true;
+        scene.add(balcony);
+
+        // Tables & Props
+        function createTable(x, z) {
+            const tableGroup = new THREE.Group();
+
+            const top = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.5, 0.6, 16), matWood);
+            top.position.y = 3;
+            top.castShadow = true;
+            top.receiveShadow = true;
+            tableGroup.add(top);
+
+            const base = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1.2, 3, 8), matWood);
+            base.position.y = 1.5;
+            base.castShadow = true;
+            base.receiveShadow = true;
+            tableGroup.add(base);
+
+            // Add props to table
+            const bookMat = createClayMaterial(bookColors[Math.floor(Math.random() * bookColors.length)]);
+            const book = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.4, 1.8), bookMat);
+            book.position.set(1.5, 3.5, 0);
+            book.rotation.y = Math.random();
+            book.castShadow = true;
+            tableGroup.add(book);
+
+            // Candelabra
+            const candleBase = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.5, 1.2, 8), createClayMaterial(0xbfb65a));
+            candleBase.position.set(-1.5, 3.9, 1);
+            candleBase.castShadow = true;
+            tableGroup.add(candleBase);
+
+            const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 1.0, 8), createClayMaterial(0xfff8e7));
+            candle.position.set(-1.5, 4.8, 1);
+            candle.castShadow = true;
+            tableGroup.add(candle);
+
+            const pLight = new THREE.PointLight(0xffb703, 1, 20);
+            pLight.position.set(-1.5, 5.5, 1);
+            pLight.castShadow = true;
+            tableGroup.add(pLight);
+
+            tableGroup.position.set(x, 0, z);
+            scene.add(tableGroup);
+
+            // Table collider
+            const box = new THREE.Box3().setFromObject(top);
+            box.min.y = 0; // extend to floor
+            colliders.push(box);
+        }
+
+        // Scatter tables using basic rules to avoid center
+        for(let i=0; i<10; i++) {
+            let tx = (Math.random() - 0.5) * 50;
+            let tz = (Math.random() - 0.5) * 50 + 5;
+            // push away from origin to leave a clear path
+            if(Math.abs(tx) < 10) tx = tx > 0 ? 10 + Math.random()*15 : -10 - Math.random()*15;
+            createTable(tx, tz);
+        }
+
+        // --- 5. Character (Claymation Black Cat) ---
+        const catGroup = new THREE.Group();
+        const matCat = createClayMaterial(0x111111, 0.9);
+        const matEye = createClayMaterial(0x39ff14, 0.2); // Prominent bright green
+
+        const bodyGeo = new THREE.CapsuleGeometry(0.4, 0.8, 8, 16);
+        const body = new THREE.Mesh(bodyGeo, matCat);
+        body.rotation.x = Math.PI / 2;
+        body.position.y = 0.6;
+        body.castShadow = true;
+        catGroup.add(body);
+
+        const headGeo = new THREE.SphereGeometry(0.5, 16, 16);
+        const head = new THREE.Mesh(headGeo, matCat);
+        head.position.set(0, 1.0, 0.6);
+        head.castShadow = true;
+        catGroup.add(head);
+
+        const eyeGeo = new THREE.SphereGeometry(0.12, 16, 16);
+        const eyeL = new THREE.Mesh(eyeGeo, matEye);
+        eyeL.position.set(-0.2, 1.1, 0.95);
+        catGroup.add(eyeL);
+
+        const eyeR = new THREE.Mesh(eyeGeo, matEye);
+        eyeR.position.set(0.2, 1.1, 0.95);
+        catGroup.add(eyeR);
+
+        const earGeo = new THREE.ConeGeometry(0.15, 0.4, 8);
+        const earL = new THREE.Mesh(earGeo, matCat);
+        earL.position.set(-0.3, 1.4, 0.6);
+        earL.rotation.set(-0.2, 0, 0.2);
+        catGroup.add(earL);
+
+        const earR = new THREE.Mesh(earGeo, matCat);
+        earR.position.set(0.3, 1.4, 0.6);
+        earR.rotation.set(-0.2, 0, -0.2);
+        catGroup.add(earR);
+
+        const tailGeo = new THREE.CylinderGeometry(0.08, 0.1, 0.8, 8);
+        const tail = new THREE.Mesh(tailGeo, matCat);
+        tail.position.set(0, 0.8, -0.6);
+        tail.rotation.x = -Math.PI / 4;
+        catGroup.add(tail);
+
+        const legGeo = new THREE.CylinderGeometry(0.1, 0.1, 0.6, 8);
+        const legs = [];
+        const legPositions = [ [-0.25, 0.3, 0.4], [0.25, 0.3, 0.4], [-0.25, 0.3, -0.4], [0.25, 0.3, -0.4] ];
+        legPositions.forEach(pos => {
+            const leg = new THREE.Mesh(legGeo, matCat);
+            leg.position.set(...pos);
+            leg.castShadow = true;
+            catGroup.add(leg);
+            legs.push(leg);
+        });
+
+        catGroup.position.set(0, 0, 5);
+        scene.add(catGroup);
+
+        const catRadius = 0.6;
+
+        // --- 6. Interaction & Movement ---
+        const keys = { w: false, a: false, s: false, d: false };
+        window.addEventListener('keydown', (e) => { const k = e.key.toLowerCase(); if(keys.hasOwnProperty(k)) keys[k] = true; });
+        window.addEventListener('keyup',   (e) => { const k = e.key.toLowerCase(); if(keys.hasOwnProperty(k)) keys[k] = false; });
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.minDistance = 4;
+        controls.maxDistance = 40;
+        controls.maxPolarAngle = Math.PI / 2 - 0.05;
+
+        let lastUpdateTime = 0;
+        const stopMotionFPS = 12; // Stop-motion aesthetic framerate
+        const updateInterval = 1 / stopMotionFPS;
+
+        const clock = new THREE.Clock();
+        const moveSpeed = 6.0;
+        const rotationSpeed = 3.0;
+
+        let catTargetPos = catGroup.position.clone();
+        let catTargetRot = catGroup.rotation.y;
+        let animationTime = 0;
+
+        function checkCollision(targetPos) {
+            const sphere = new THREE.Sphere(targetPos, catRadius);
+            for(let box of colliders) {
+                if(box.intersectsSphere(sphere)) return true;
+            }
+            return false;
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const dt = clock.getDelta();
+            const time = clock.getElapsedTime();
+
+            let isMoving = false;
+            let moveZ = 0;
+            let moveX = 0;
+
+            if (keys.w) moveZ = 1; // Move forward in direction facing
+            if (keys.s) moveZ = -1;
+            if (keys.a) moveX = 1;
+            if (keys.d) moveX = -1;
+
+            if(moveZ !== 0 || moveX !== 0) {
+                isMoving = true;
+
+                if(moveX !== 0) {
+                    catTargetRot += moveX * rotationSpeed * dt;
+                }
+
+                if(moveZ !== 0) {
+                    const dir = new THREE.Vector3(0, 0, moveZ).applyAxisAngle(new THREE.Vector3(0,1,0), catTargetRot);
+                    dir.normalize();
+                    const proposedPos = catTargetPos.clone().add(dir.multiplyScalar(moveSpeed * dt));
+
+                    if(!checkCollision(proposedPos)) {
+                        catTargetPos.copy(proposedPos);
+                    }
+                }
+            }
+
+            // Apply "Stop Motion" quantization to updates
+            if (time - lastUpdateTime > updateInterval) {
+                catGroup.position.copy(catTargetPos);
+                catGroup.rotation.y = catTargetRot;
+                lastUpdateTime = time;
+
+                if(isMoving) {
+                    animationTime += updateInterval * 8;
+                    legs[0].position.y = 0.3 + Math.abs(Math.sin(animationTime)) * 0.25;
+                    legs[1].position.y = 0.3 + Math.abs(Math.sin(animationTime + Math.PI)) * 0.25;
+                    legs[2].position.y = 0.3 + Math.abs(Math.sin(animationTime + Math.PI)) * 0.25;
+                    legs[3].position.y = 0.3 + Math.abs(Math.sin(animationTime)) * 0.25;
+                    tail.rotation.x = -Math.PI/4 + Math.sin(animationTime) * 0.3;
+                } else {
+                    legs.forEach(leg => leg.position.y = 0.3);
+                    tail.rotation.x = -Math.PI/4;
+                }
+            }
+
+            // Flicker logic for candles
+            scene.traverse((obj) => {
+                if(obj.isPointLight) {
+                    const offset = obj.position.x * 10 + obj.position.z * 5;
+                    obj.intensity = 1 + Math.sin(time * 15 + offset) * 0.15 + Math.random() * 0.1;
+                }
+            });
+
+            controls.target.copy(catGroup.position);
+            controls.target.y += 1;
+            controls.update();
+
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
